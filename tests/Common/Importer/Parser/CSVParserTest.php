@@ -29,6 +29,24 @@ class CSVParserTest extends \WP_UnitTestCase
         $this->assertEquals('3', $record->query(2));
     }
 
+    public function testRecordUsesConfiguredEscape()
+    {
+        $config_file = tempnam(sys_get_temp_dir(), 'config');
+        $csv_file = tempnam(sys_get_temp_dir(), 'csv');
+        file_put_contents($csv_file, '"path\\",next');
+
+        try {
+            $file = new CSVFile($csv_file, new Config($config_file));
+            $file->setEscape('|');
+            $parser = new CSVParser($file);
+            $this->assertSame(['path\\', 'next'], $parser->getRecord(0)->record());
+        } finally {
+            unset($parser, $file);
+            unlink($csv_file);
+            unlink($config_file);
+        }
+    }
+
     public function testRecordNotFoundException()
     {
         $config_file = tempnam(sys_get_temp_dir(), 'config');
