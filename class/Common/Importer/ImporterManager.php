@@ -476,6 +476,10 @@ class ImporterManager
                 $path = apply_filters(sprintf('iwp/importer/remote_file/source=%s', 'ftp'), $path, $importer, $filter_connection_args);
                 $path = apply_filters(sprintf('iwp/importer=%d/remote_file/source=ftp', $importer->getId(), 'ftp'), $path, $importer, $filter_connection_args);
 
+                if (!$this->filesystem->is_import_filename_allowed(basename($path), $allowed_file_types)) {
+                    return new \WP_Error('IWP_FS_4', __('Invalid filetype.', 'jc-importer'));
+                }
+
                 if ($protocol == 'sftp') {
 
                     // require sftp package

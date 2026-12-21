@@ -86,8 +86,8 @@ class Filesystem
             $filetype = $this->get_filetype_from_ext($attachment['name']);
         }
 
-        // determine file type from mimetype.
-        if (!is_null($allowed_mimes) && !in_array($filetype, $allowed_mimes, true)) {
+        if (!is_null($allowed_mimes) && !$this->uploaded_file_is_allowed($file, $filetype, $allowed_mimes)) {
+            @unlink($file);
             Logger::write('Invalid filetype: ' . $filetype . ', allowed(' . implode(', ', $allowed_mimes) . ')');
             return new \WP_Error('IWP_FS_4', __('Invalid filetype.', 'jc-importer'));
         }
@@ -133,6 +133,20 @@ class Filesystem
             }
         }
 
+        if (self::filename_has_blocked_extension($filename)) {
+            if (is_string($filetype) && preg_match('/^[a-z0-9]+$/', $filetype) && !self::is_blocked_import_extension($filetype)) {
+                $filename .= '.' . strtolower($filetype);
+            } else {
+                Logger::write('Invalid filetype: ' . $filetype . ', filename=' . $filename);
+                return new \WP_Error('IWP_FS_4', __('Invalid filetype.', 'jc-importer'));
+            }
+        }
+
+        if (!is_null($allowed_mimes) && !$this->is_import_filename_allowed($filename, $allowed_mimes)) {
+            Logger::write('Invalid filetype: ' . $filetype . ', allowed(' . implode(', ', $allowed_mimes) . ')');
+            return new \WP_Error('IWP_FS_4', __('Invalid filetype.', 'jc-importer'));
+        }
+
         $dest    = wp_unique_filename($wp_upload_dir['path'], $filename);
         $wp_dest = $wp_upload_dir['path'] . '/' . $dest;
         touch($wp_dest);
@@ -163,13 +177,21 @@ class Filesystem
 
         if (is_string($result)) {
             $filename = !empty($override_filename) ? $override_filename : $prefix . basename($result);
-            $dest    = wp_unique_filename($wp_upload_dir['path'], $filename);
-            $wp_tmp_dest = $wp_upload_dir['path'] . '/' . $dest;
+            $rename_allowed = !self::filename_has_blocked_extension($filename);
+            if ($rename_allowed && !is_null($allowed_mimes)) {
+                $rename_allowed = $this->is_import_filename_allowed($filename, $allowed_mimes);
+            }
 
-            if (copy($wp_dest, $wp_tmp_dest)) {
-                Logger::write('Rename file: ' . $wp_dest . ' -output=' . $wp_tmp_dest);
-                unlink($wp_dest);
-                $wp_dest = $wp_tmp_dest;
+            // Ignore Content-Disposition names that would replace the saved file with a disallowed extension.
+            if ($rename_allowed) {
+                $dest    = wp_unique_filename($wp_upload_dir['path'], $filename);
+                $wp_tmp_dest = $wp_upload_dir['path'] . '/' . $dest;
+
+                if (copy($wp_dest, $wp_tmp_dest)) {
+                    Logger::write('Rename file: ' . $wp_dest . ' -output=' . $wp_tmp_dest);
+                    unlink($wp_dest);
+                    $wp_dest = $wp_tmp_dest;
+                }
             }
         }
 
@@ -214,6 +236,11 @@ class Filesystem
         $wp_upload_dir = wp_upload_dir();
 
         $filename = !empty($override_filename) ? $override_filename : $prefix . basename($remote_url);
+        if (self::filename_has_blocked_extension($filename) || (!is_null($allowed_mimes) && !$this->is_import_filename_allowed($filename, $allowed_mimes))) {
+            Logger::write('Invalid filetype for local copy: ' . $filename);
+            return new \WP_Error('IWP_FS_4', __('Invalid filetype.', 'jc-importer'));
+        }
+
         $dest    = wp_unique_filename($wp_upload_dir['path'], $filename);
         $wp_dest = $wp_upload_dir['path'] . '/' . $dest;
 
@@ -231,6 +258,10 @@ class Filesystem
 
     public function string_to_file($string, $filename)
     {
+        if (self::filename_has_blocked_extension($filename)) {
+            return new \WP_Error('IWP_FS_SF', __('Invalid filetype.', 'jc-importer'));
+        }
+
         $wp_upload_dir = wp_upload_dir();
         $dest    = wp_unique_filename($wp_upload_dir['path'], $filename);
         $wp_dest = $wp_upload_dir['path'] . '/' . $dest;
@@ -420,18 +451,131 @@ class Filesystem
 
     public function get_filetype_from_ext($file)
     {
+        $filename = basename((string) $file);
+        $ext = strtolower((string) pathinfo($filename, PATHINFO_EXTENSION));
+
+        // data.xml.zip / data.csv.gz are containers. Type them by the wrapped extension.
+        if (in_array($ext, ['zip', 'gz'], true)) {
+            $wrapped = preg_replace('/\.(zip|gz)$/i', '', $filename);
+            $ext = strtolower((string) pathinfo($wrapped, PATHINFO_EXTENSION));
+        }
 
         $filetype = null;
-        if (stripos($file, '.csv')) {
+        if ($ext === 'csv') {
             $filetype = 'csv';
-        } elseif (stripos($file, '.xml')) {
+        } elseif ($ext === 'xml') {
             $filetype = 'xml';
-        } elseif (stripos($file, '.json')) {
+        } elseif ($ext === 'json') {
             $filetype = 'json';
         }
 
         $filetype = apply_filters('iwp/get_filetype_from_ext', $filetype, $file);
 
         return $filetype;
+    }
+
+    /**
+     * Extensions that must never be written into the uploads directory.
+     *
+     * @return string[]
+     */
+    public static function blocked_import_extensions()
+    {
+        return [
+            'php', 'php3', 'php4', 'php5', 'php7', 'php8', 'phtml', 'pht', 'phar', 'phps',
+            'cgi', 'pl', 'asp', 'aspx', 'jsp', 'sh', 'bash', 'exe', 'dll', 'so',
+            'htaccess', 'ini', 'shtml',
+        ];
+    }
+
+    /**
+     * @param string $ext
+     * @return bool
+     */
+    public static function is_blocked_import_extension($ext)
+    {
+        $ext = strtolower(ltrim((string) $ext, '.'));
+        if ($ext === '') {
+            return false;
+        }
+
+        return in_array($ext, self::blocked_import_extensions(), true);
+    }
+
+    /**
+     * @param string $filename
+     * @return bool
+     */
+    public static function filename_has_blocked_extension($filename)
+    {
+        $parts = explode('.', basename((string) $filename));
+        // The first segment is the file name. Later segments are extensions,
+        // so feed.php.xml and feed.php.zip are rejected along with feed.php.
+        array_shift($parts);
+
+        foreach ($parts as $part) {
+            if (self::is_blocked_import_extension($part)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether a filename may be stored for an importer datasource.
+     * Zip and gz containers are allowed; their contents are validated on extract.
+     *
+     * @param string $filename
+     * @param string[] $allowed_extensions
+     * @return bool
+     */
+    public function is_import_filename_allowed($filename, $allowed_extensions)
+    {
+        if (self::filename_has_blocked_extension($filename)) {
+            return false;
+        }
+
+        $ext = strtolower((string) pathinfo(basename((string) $filename), PATHINFO_EXTENSION));
+        if ($ext === '') {
+            return false;
+        }
+
+        if (in_array($ext, ['zip', 'gz'], true)) {
+            return true;
+        }
+
+        $allowed = [];
+        foreach ((array) $allowed_extensions as $allowed_ext) {
+            $allowed[] = strtolower((string) $allowed_ext);
+        }
+
+        if (in_array($ext, $allowed, true)) {
+            return true;
+        }
+
+        $detected = $this->get_filetype_from_ext($filename);
+
+        return is_string($detected) && in_array(strtolower($detected), $allowed, true);
+    }
+
+    /**
+     * @param string $file
+     * @param string|false|null $filetype
+     * @param string[] $allowed_mimes
+     * @return bool
+     */
+    private function uploaded_file_is_allowed($file, $filetype, $allowed_mimes)
+    {
+        if (!$this->is_import_filename_allowed(basename($file), $allowed_mimes)) {
+            return false;
+        }
+
+        $extension = strtolower((string) pathinfo(basename($file), PATHINFO_EXTENSION));
+        if (in_array($extension, ['zip', 'gz'], true)) {
+            return true;
+        }
+
+        return $filetype && in_array($filetype, $allowed_mimes, true);
     }
 }

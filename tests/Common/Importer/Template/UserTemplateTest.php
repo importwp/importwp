@@ -274,12 +274,9 @@ class UserTemplateTest extends \WP_UnitTestCase
          * @var \PHPUnit\Framework\MockObject\MockObject | ImporterModel
          */
         $importer_model = $this->createMock(ImporterModel::class);
-        $importer_model->method('getSetting')->will($this->returnCallback(function ($name) {
-            if ('notify_users' === $name) {
-                return true;
-            }
-            return false;
-        }));
+        $importer_model->method('getSetting')->willReturnMap([
+            ['notify_users', true],
+        ]);
 
         $mapper = $this->create_user_mapper();
         $template = new UserTemplate(new EventHandler());
@@ -304,11 +301,16 @@ class UserTemplateTest extends \WP_UnitTestCase
 
         $user_id = $this->factory()->user->create();
 
+        // wp-env sets the site host to localhost, and WordPress rejects wordpress@localhost as a From address.
+        add_filter('wp_mail_from', static function () {
+            return 'wordpress@example.org';
+        });
+
         $data = $template->post_process($user_id, $this->createMock(ParsedData::class));
         // $this->assertNotEmpty($data->getValue('user_pass'));
 
         $email = tests_retrieve_phpmailer_instance()->get_sent();
-        $this->assertNotFalse($email);
+        $this->assertNotEmpty($email);
         reset_phpmailer_instance();
     }
 
@@ -352,7 +354,7 @@ class UserTemplateTest extends \WP_UnitTestCase
         $data = $template->post_process($user_id, $this->createMock(ParsedData::class));
 
         $email = tests_retrieve_phpmailer_instance()->get_sent();
-        $this->assertFalse($email);
+        $this->assertEmpty($email);
         reset_phpmailer_instance();
     }
 }

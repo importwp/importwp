@@ -4,7 +4,7 @@ Tags: csv xml importer, export csv xml, google sheets import, import from ftp, i
 Requires at least: 4.0  
 Tested up to: 7.1  
 Requires PHP: 5.6  
-Stable tag: 2.15.2  
+Stable tag: 2.15.3  
 License: GPLv3  
 License URI: http://www.gnu.org/licenses/gpl.html  
 Donate link: https://www.importwp.com/
@@ -163,6 +163,7 @@ Use the [WordPress.org support forum](https://wordpress.org/support/plugin/jc-im
 = 2.15.3 =
 
 * FIX - Fix VC-CVD-01712 by preventing SQL injection through the import session parameter when removing records that were not part of the current import.
+* FIX - Reject ZIP and GZ imports that would write a disallowed extension (including PHP) into the importer upload directory. Reported by Chandrashekhar Rahate.
 
 = 2.15.2 =
 
