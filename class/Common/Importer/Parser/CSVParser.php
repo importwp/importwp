@@ -24,7 +24,7 @@ class CSVParser extends AbstractParser implements ParserInterface
 
     protected function onRecordLoaded()
     {
-        $this->csv_record = str_getcsv($this->record, $this->file->getDelimiter(), $this->file->getEnclosure());
+        $this->csv_record = str_getcsv($this->record, $this->file->getDelimiter(), $this->file->getEnclosure(), $this->file->getEscape());
     }
 
     public function record()
