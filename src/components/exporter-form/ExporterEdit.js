@@ -66,6 +66,7 @@ const ExporterEdit = ({ id, pro = false }) => {
   const [filters, setFilters] = useState([]);
   const [uniqueIdentifier, setUniqueIdentifier] = useState('');
   const [exportMethod, setExportMethod] = useState('run');
+  const [feedUrl, setFeedUrl] = useState('');
   const [cronSettings, setCronSettings] = useState([default_schedule]);
   const [activeSession, setActiveSession] = useState('');
 
@@ -125,6 +126,7 @@ const ExporterEdit = ({ id, pro = false }) => {
       if (didMount.current !== data.id) {
         history.push(AJAX_BASE + '&edit-exporter=' + data.id);
       }
+      setFeedUrl(data.feed_url ?? '');
       setSaving(false);
       return true;
     } catch (e) {
@@ -250,6 +252,7 @@ const ExporterEdit = ({ id, pro = false }) => {
             setFilters(data.filters);
             setUniqueIdentifier(data.unique_identifier);
             setExportMethod(data.export_method ?? 'run');
+            setFeedUrl(data.feed_url ?? '');
             setCronSettings(data.cron ?? []);
             setLoading(false);
           })
@@ -645,6 +648,14 @@ const ExporterEdit = ({ id, pro = false }) => {
                         removeSchedule,
                         addNewSchedule,
                       }
+                    )}
+                    {feedUrl && (
+                      <p>
+                        Feed URL:{' '}
+                        <a href={feedUrl} target="_blank" rel="noreferrer">
+                          {feedUrl}
+                        </a>
+                      </p>
                     )}
                   </div>
                 )}

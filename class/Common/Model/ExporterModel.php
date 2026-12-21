@@ -132,6 +132,16 @@ class ExporterModel
             'cron' => $this->cron
         );
 
+        if ($this->getExportMethod() === 'schedule' && $this->getId()) {
+            /**
+             * @var \ImportWP\Common\Exporter\ExporterManager $exporter_manager
+             */
+            $exporter_manager = \ImportWP\Container::getInstance()->get('exporter_manager');
+            if ($exporter_manager) {
+                $result['feed_url'] = $exporter_manager->get_feed_url($this);
+            }
+        }
+
         if (true === $this->debug) {
             global $wpdb;
             $content = $wpdb->get_var($wpdb->prepare("SELECT post_content from {$wpdb->posts} WHERE post_type='%s' AND ID=%d", EWP_POST_TYPE, $this->getId()));
@@ -178,6 +188,16 @@ class ExporterModel
 
         if (!is_wp_error($result)) {
             $this->setup_data($result);
+
+            if ($this->getExportMethod() === 'schedule') {
+                /**
+                 * @var \ImportWP\Common\Exporter\ExporterManager $exporter_manager
+                 */
+                $exporter_manager = \ImportWP\Container::getInstance()->get('exporter_manager');
+                if ($exporter_manager) {
+                    $exporter_manager->ensure_feed_token($this);
+                }
+            }
         }
 
         return $result;

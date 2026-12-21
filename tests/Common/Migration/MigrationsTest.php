@@ -194,7 +194,7 @@ class MigrationsTest extends \WP_UnitTestCase
             // Import may fail without a source file; migrations must still have run.
         }
 
-        $this->assertSame(11, intval(get_option('iwp_db_version')));
+        $this->assertSame(13, intval(get_option('iwp_db_version')));
 
         $updated = maybe_unserialize(get_post($id)->post_content);
         $this->assertIsArray($updated);

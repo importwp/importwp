@@ -23,9 +23,21 @@ class ExporterManager
      */
     protected $memory_limit;
 
+    const CLEANUP_HOOK = 'iwp_cleanup_export_files';
+    const EXPORT_FILE_TTL = 86400;
+
     public function __construct()
     {
         add_action('admin_init', [$this, 'download_file']);
+        add_action('init', [$this, 'maybe_schedule_export_cleanup']);
+        add_action(self::CLEANUP_HOOK, [$this, 'cleanup_expired_export_files']);
+    }
+
+    public function maybe_schedule_export_cleanup()
+    {
+        if (!wp_next_scheduled(self::CLEANUP_HOOK)) {
+            wp_schedule_event(time() + HOUR_IN_SECONDS, 'hourly', self::CLEANUP_HOOK);
+        }
     }
 
     /**
@@ -54,19 +66,210 @@ class ExporterManager
         }
 
         $file = sanitize_key($_GET['download']);
-
-        $download_data = get_post_meta($exporter_data->getId(), '_ewp_file_' . $file, true);
-        if ($download_data) {
-
-            delete_post_meta($exporter_data->getId(), '_ewp_file_' . $file, $download_data);
-
-            header('Content-disposition: attachment; filename="' . basename($download_data['path']) . '"');
-            header('Content-type: "text/' . $download_data['type'] . '"; charset="utf8"');
-            readfile($download_data['path']);
+        $served = $this->serve_export_download($exporter_data->getId(), $file);
+        if ($served) {
             die();
         }
 
         wp_die(esc_html__('Invalid download request.', 'jc-importer'), '', array('response' => 403));
+    }
+
+    /**
+     * Stream an export through the authenticated download handler and remove
+     * the on-disk file afterwards.
+     *
+     * @param int    $exporter_id
+     * @param string $download_key
+     * @return bool
+     */
+    public function serve_export_download($exporter_id, $download_key)
+    {
+        $download_data = get_post_meta($exporter_id, '_ewp_file_' . $download_key, true);
+        if (!$download_data || empty($download_data['path'])) {
+            return false;
+        }
+
+        $path = $this->resolve_safe_export_path($download_data['path']);
+        if (!$path || !file_exists($path)) {
+            delete_post_meta($exporter_id, '_ewp_file_' . $download_key, $download_data);
+            return false;
+        }
+
+        $exporter = $this->get_exporter($exporter_id);
+        $keep_feed = $exporter && $exporter->getExportMethod() === 'schedule';
+
+        if (!$keep_feed) {
+            delete_post_meta($exporter_id, '_ewp_file_' . $download_key, $download_data);
+        }
+
+        $download_name = !empty($download_data['name']) ? $download_data['name'] : ('export-' . intval($exporter_id) . '.' . sanitize_key($download_data['type']));
+        $type = !empty($download_data['type']) ? sanitize_key($download_data['type']) : 'csv';
+
+        if (!headers_sent()) {
+            nocache_headers();
+            header('Content-disposition: attachment; filename="' . $download_name . '"');
+            header('Content-type: "text/' . $type . '"; charset="utf8"');
+            header('Content-Length: ' . (string) filesize($path));
+        }
+
+        readfile($path);
+
+        if (!$keep_feed) {
+            $this->delete_export_file($path);
+        }
+
+        return true;
+    }
+
+    /**
+     * Confirm a stored export path sits inside uploads/exportwp.
+     *
+     * @param string $path
+     * @return string|false
+     */
+    public function resolve_safe_export_path($path)
+    {
+        if (!is_string($path) || $path === '') {
+            return false;
+        }
+
+        $export_dir = realpath(wp_upload_dir()['basedir'] . DIRECTORY_SEPARATOR . 'exportwp');
+        $real_path = realpath($path);
+
+        if (!$export_dir || !$real_path || !is_file($real_path)) {
+            return false;
+        }
+
+        $export_dir = wp_normalize_path($export_dir);
+        $real_path = wp_normalize_path($real_path);
+
+        if (strpos($real_path, trailingslashit($export_dir)) !== 0) {
+            return false;
+        }
+
+        return $real_path;
+    }
+
+    /**
+     * @param string $path
+     * @return bool
+     */
+    public function delete_export_file($path)
+    {
+        $safe_path = $this->resolve_safe_export_path($path);
+        if (!$safe_path) {
+            return false;
+        }
+
+        return unlink($safe_path);
+    }
+
+    /**
+     * Delete export files that were never downloaded.
+     *
+     * @return int Number of files removed.
+     */
+    public function cleanup_expired_export_files()
+    {
+        $dir = wp_upload_dir()['basedir'] . DIRECTORY_SEPARATOR . 'exportwp';
+        if (!is_dir($dir)) {
+            return 0;
+        }
+
+        $removed = 0;
+        $expires_before = time() - self::EXPORT_FILE_TTL;
+
+        foreach (glob($dir . DIRECTORY_SEPARATOR . '*') as $file) {
+            if (!is_file($file)) {
+                continue;
+            }
+
+            $basename = basename($file);
+            if (in_array($basename, ['.htaccess', 'index.html'], true)) {
+                continue;
+            }
+
+            if ($this->is_scheduled_feed_file($basename)) {
+                continue;
+            }
+
+            if (filemtime($file) !== false && filemtime($file) < $expires_before && unlink($file)) {
+                $removed++;
+            }
+        }
+
+        return $removed;
+    }
+
+    /**
+     * Delete leftover export files that used a predictable exporter-id name.
+     *
+     * @return int
+     */
+    public function cleanup_legacy_export_files()
+    {
+        $dir = wp_upload_dir()['basedir'] . DIRECTORY_SEPARATOR . 'exportwp';
+        if (!is_dir($dir)) {
+            return 0;
+        }
+
+        $removed = 0;
+        foreach (['csv', 'xml', 'json'] as $extension) {
+            foreach (glob($dir . DIRECTORY_SEPARATOR . '*.' . $extension) as $file) {
+                if (!is_file($file) || !preg_match('/^(\d+)\.' . $extension . '$/', basename($file), $matches)) {
+                    continue;
+                }
+
+                $exporter = $this->get_exporter(intval($matches[1]));
+                if ($exporter && $exporter->getExportMethod() === 'schedule') {
+                    continue;
+                }
+
+                if (unlink($file)) {
+                    $removed++;
+                }
+            }
+        }
+
+        return $removed;
+    }
+
+    /**
+     * Scheduled exporters publish a stable public feed file.
+     *
+     * @param string $basename
+     * @return bool
+     */
+    public function is_scheduled_feed_file($basename)
+    {
+        if (!preg_match('/^(\d+)-[a-f0-9]{32}\.(csv|xml|json)$/', $basename, $matches)) {
+            return false;
+        }
+
+        $exporter = $this->get_exporter(intval($matches[1]));
+        return $exporter && $exporter->getExportMethod() === 'schedule';
+    }
+
+    /**
+     * @param ExporterModel $exporter
+     * @return string
+     */
+    public function get_feed_url($exporter)
+    {
+        $file = $this->get_exporter_file($exporter);
+        return $file->get_file_url();
+    }
+
+    /**
+     * Ensure a scheduled exporter has a stable feed token.
+     *
+     * @param ExporterModel $exporter
+     * @return string
+     */
+    public function ensure_feed_token($exporter)
+    {
+        $file = $this->get_exporter_file($exporter);
+        return $file->get_file_token();
     }
 
     /**
@@ -140,7 +343,11 @@ class ExporterManager
     public function delete_exporter($id)
     {
         $exporter = $this->get_exporter($id);
-        $exporter->delete();
+        if ($exporter) {
+            $file = $this->get_exporter_file($exporter);
+            $file->delete_exporter_export_files();
+            $exporter->delete();
+        }
     }
 
     /**
@@ -401,7 +608,8 @@ class ExporterManager
                     add_post_meta($exporter_data->getId(), '_ewp_file_' . $key, array(
                         'url' => $file->get_file_url(),
                         'path' => $file->get_file_path(),
-                        'type' => $exporter_data->getFileType()
+                        'type' => $exporter_data->getFileType(),
+                        'name' => $file->get_download_file_name(),
                     ));
 
                     $state_data['section'] = '';
@@ -555,7 +763,8 @@ class ExporterManager
         add_post_meta($exporter_data->getId(), '_ewp_file_' . $key, array(
             'url' => $file->get_file_url(),
             'path' => $file->get_file_path(),
-            'type' => $exporter_data->getFileType()
+            'type' => $exporter_data->getFileType(),
+            'name' => $file->get_download_file_name(),
         ));
 
         $status = $exporter_data->set_status('complete', $i, $total);

@@ -320,11 +320,11 @@ class XMLFile extends File
     {
         $this->loadConfig();
         fputs($this->fh, $this->template_sections['end'] . PHP_EOL);
-        fclose($this->fh);
+        $this->publish();
     }
 
-    public function get_file_name()
+    public function get_file_extension()
     {
-        return $this->exporter->getId() . '.xml';
+        return 'xml';
     }
 }

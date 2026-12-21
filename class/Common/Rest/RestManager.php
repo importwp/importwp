@@ -1668,7 +1668,8 @@ class RestManager extends \WP_REST_Controller
         $importer_data = $this->importer_manager->get_importer($id);
         $log = $this->importer_manager->get_importer_debug_log($importer_data, $page, 100);
 
-        // Authenticated admin download URL — direct uploads/importwp URLs are blocked by .htaccess.
+        // Authenticated admin download URL. Direct uploads/importwp URLs use unguessable names
+        // and are denied by .htaccess on Apache.
         $download = add_query_arg(
             array(
                 'page' => 'importwp',
@@ -2181,6 +2182,13 @@ class RestManager extends \WP_REST_Controller
                 }
 
                 $status['message'] = $output;
+
+                if ($exporter && $exporter->getExportMethod() === 'schedule') {
+                    $status['feed_url'] = $this->exporter_manager->get_feed_url($exporter);
+                    if ($status['status'] === 'complete' && !empty($status['feed_url'])) {
+                        $status['message'] .= ' — Feed: ' . $status['feed_url'];
+                    }
+                }
 
                 $result[] = $this->event_handler->run('iwp/exporter/status/output', [$status, $exporter]);
             }

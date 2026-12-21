@@ -90,11 +90,11 @@ class CSVFile extends File
 
     public function end()
     {
-        fclose($this->fh);
+        $this->publish();
     }
 
-    public function get_file_name()
+    public function get_file_extension()
     {
-        return $this->exporter->getId() . '.csv';
+        return 'csv';
     }
 }

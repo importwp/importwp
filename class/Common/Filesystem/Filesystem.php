@@ -299,8 +299,50 @@ class Filesystem
             mkdir($dir_path);
         }
 
-        if (!file_exists($dir_path . '/.htaccess')) {
-            file_put_contents($dir_path . '/.htaccess', "# Apache 2.4+
+        $this->write_directory_protection($dir_path, $folder);
+
+        if (!file_exists($dir_path . '/index.html')) {
+            touch($dir_path . '/index.html');
+        }
+
+        return $path;
+    }
+
+    /**
+     * Write web-server protection for plugin working directories.
+     *
+     * importwp stays denied. exportwp only disables indexes so scheduled
+     * feeds can be fetched from a stable unguessable URL.
+     *
+     * @param string $dir_path
+     * @param string $folder
+     * @return void
+     */
+    public function write_directory_protection($dir_path, $folder = 'importwp')
+    {
+        $htaccess = $dir_path . '/.htaccess';
+        $rules = $this->get_directory_protection_rules($folder);
+        $current = file_exists($htaccess) ? file_get_contents($htaccess) : '';
+
+        if ($current !== $rules) {
+            file_put_contents($htaccess, $rules);
+        }
+    }
+
+    /**
+     * @param string $folder
+     * @return string
+     */
+    public function get_directory_protection_rules($folder = 'importwp')
+    {
+        if ($folder === 'exportwp') {
+            return "# Scheduled export feeds are fetched by remote sites.
+# Keep directory listing off; file access uses unguessable names.
+Options -Indexes
+";
+        }
+
+        return "# Apache 2.4+
 <IfModule mod_authz_core.c>
     Require all denied
 </IfModule>
@@ -308,14 +350,7 @@ class Filesystem
 # Apache 2.2 and older (or when mod_authz_core isn't available)
 <IfModule !mod_authz_core.c>
     Deny from all
-</IfModule>");
-        }
-
-        if (!file_exists($dir_path . '/index.html')) {
-            touch($dir_path . '/index.html');
-        }
-
-        return $path;
+</IfModule>";
     }
 
     /**

@@ -65,7 +65,8 @@ class ImporterManager
     /**
      * Stream an importer debug log through an authenticated admin request.
      *
-     * Direct public URLs under uploads/importwp are blocked by .htaccess (CVE-2025-12894).
+     * Direct public URLs under uploads/importwp are blocked by .htaccess on Apache.
+     * Working files also use unguessable names so nginx hosts are not enumerable.
      *
      * @return void
      */
@@ -674,15 +675,51 @@ class ImporterManager
     public function get_config_path($id, $tmp = false, $session_id = null)
     {
         $importer = $this->get_importer($id);
+        $token = $this->get_importer_file_token($importer->getId());
 
-        $key = 'config-%d.json';
+        $key = 'config-%d-%s.json';
+        $legacy_key = 'config-%d.json';
         if ($tmp) {
-            $key = 'temp-config-%d.json';
+            $key = 'temp-config-%d-%s.json';
+            $legacy_key = 'temp-config-%d.json';
         }
 
         $base = !is_null($session_id) ? $this->get_session_path($id, $session_id) : $this->filesystem->get_temp_directory() . DIRECTORY_SEPARATOR;
+        $path = $base . sprintf($key, $importer->getId(), $token);
+        $legacy_path = $base . sprintf($legacy_key, $importer->getId());
 
-        return $base . sprintf($key, $importer->getId());
+        $this->maybe_rename_legacy_working_file($legacy_path, $path);
+        $this->maybe_rename_legacy_working_file($legacy_path . '.status', $path . '.status');
+
+        return $path;
+    }
+
+    /**
+     * @param int $importer_id
+     * @return string
+     */
+    public function get_importer_file_token($importer_id)
+    {
+        $importer_id = intval($importer_id);
+        $token = get_post_meta($importer_id, '_iwp_config_file_token', true);
+        if (!is_string($token) || !preg_match('/^[a-f0-9]{32}$/', $token)) {
+            $token = bin2hex(random_bytes(16));
+            update_post_meta($importer_id, '_iwp_config_file_token', $token);
+        }
+
+        return $token;
+    }
+
+    /**
+     * @param string $legacy_path
+     * @param string $new_path
+     * @return void
+     */
+    private function maybe_rename_legacy_working_file($legacy_path, $new_path)
+    {
+        if (!file_exists($new_path) && file_exists($legacy_path)) {
+            rename($legacy_path, $new_path);
+        }
     }
 
     public function import($id, $user, $session = null)

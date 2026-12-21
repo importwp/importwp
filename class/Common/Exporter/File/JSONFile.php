@@ -96,12 +96,12 @@ class JSONFile extends File
         $this->loadConfig();
 
         fputs($this->fh, PHP_EOL . $this->parts['close']);
-        fclose($this->fh);
+        $this->publish();
     }
 
-    public function get_file_name()
+    public function get_file_extension()
     {
-        return $this->exporter->getId() . '.json';
+        return 'json';
     }
 
     public function generate_schema($fields, $mapper, $parent = 0, $loop_args = [], $depth = 0, $data = null)

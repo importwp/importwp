@@ -39,6 +39,8 @@ class Migrations
         $this->_migrations[] = array($this, 'migration_09_migrate_attachment_settings');
         $this->_migrations[] = array($this, 'migration_10_relative_importer_file_paths');
         $this->_migrations[] = array($this, 'migration_11_prefix_custom_methods');
+        $this->_migrations[] = array($this, 'migration_12_protect_working_files');
+        $this->_migrations[] = array($this, 'migration_13_scheduled_export_feeds');
 
         $this->_version = count($this->_migrations);
     }
@@ -1072,5 +1074,112 @@ class Migrations
         }
 
         return preg_replace('/\[(?!iwp:)(\w+)\(/', '[iwp:$1(', $value);
+    }
+
+    /**
+     * Remove leftover export files that used a predictable exporter-id name,
+     * and leftover debug logs that used a predictable importer-id name.
+     *
+     * @param bool $migrate_data
+     * @return void
+     */
+    public function migration_12_protect_working_files($migrate_data = true)
+    {
+        if (!$migrate_data) {
+            return;
+        }
+
+        /**
+         * @var \ImportWP\Common\Exporter\ExporterManager $exporter_manager
+         */
+        $exporter_manager = Container::getInstance()->get('exporter_manager');
+        if ($exporter_manager) {
+            $exporter_manager->cleanup_legacy_export_files();
+        }
+
+        $import_dir = wp_upload_dir()['basedir'] . DIRECTORY_SEPARATOR . 'importwp';
+        if (is_dir($import_dir)) {
+            $legacy_logs = array_merge(
+                glob($import_dir . DIRECTORY_SEPARATOR . 'debug.log') ?: [],
+                glob($import_dir . DIRECTORY_SEPARATOR . 'debug-*.log') ?: []
+            );
+
+            foreach ($legacy_logs as $file) {
+                if (is_file($file) && preg_match('/^debug(-\d+)?\.log$/', basename($file))) {
+                    unlink($file);
+                }
+            }
+        }
+
+        /**
+         * @var ImporterManager $importer_manager
+         */
+        $importer_manager = Container::getInstance()->get('importer_manager');
+        if (!$importer_manager) {
+            return;
+        }
+
+        $importers = get_posts([
+            'post_type' => IWP_POST_TYPE,
+            'post_status' => 'any',
+            'posts_per_page' => -1,
+            'fields' => 'ids',
+        ]);
+
+        foreach ($importers as $importer_id) {
+            $importer_manager->get_config_path($importer_id);
+            $importer_manager->get_config_path($importer_id, true);
+        }
+    }
+
+    /**
+     * Allow scheduled export feeds to be fetched over HTTP and give each
+     * scheduled exporter a stable unguessable filename.
+     *
+     * @param bool $migrate_data
+     * @return void
+     */
+    public function migration_13_scheduled_export_feeds($migrate_data = true)
+    {
+        if (!$migrate_data) {
+            return;
+        }
+
+        /**
+         * @var \ImportWP\Common\Filesystem\Filesystem $filesystem
+         */
+        $filesystem = Container::getInstance()->get('filesystem');
+        $export_dir = $filesystem->get_temp_directory(false, 'exportwp');
+        $filesystem->write_directory_protection($export_dir, 'exportwp');
+
+        /**
+         * @var \ImportWP\Common\Exporter\ExporterManager $exporter_manager
+         */
+        $exporter_manager = Container::getInstance()->get('exporter_manager');
+        if (!$exporter_manager) {
+            return;
+        }
+
+        $exporters = get_posts([
+            'post_type' => EWP_POST_TYPE,
+            'post_status' => 'any',
+            'posts_per_page' => -1,
+        ]);
+
+        foreach ($exporters as $post) {
+            $exporter = $exporter_manager->get_exporter($post);
+            if (!$exporter || $exporter->getExportMethod() !== 'schedule') {
+                continue;
+            }
+
+            $exporter_manager->ensure_feed_token($exporter);
+            $file = $exporter_manager->get_exporter_file($exporter);
+            $legacy = $export_dir . DIRECTORY_SEPARATOR . $exporter->getId() . '.' . $exporter->getFileType();
+            $feed = $file->get_file_path();
+
+            if (file_exists($legacy) && !file_exists($feed)) {
+                rename($legacy, $feed);
+            }
+        }
     }
 }

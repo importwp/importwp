@@ -116,11 +116,60 @@ class Logger
          */
         $filesystem = Container::getInstance()->get('filesystem');
 
+        $token = self::get_log_token($id);
+        $directory = $filesystem->get_temp_directory($url);
+        $separator = $url ? '/' : DIRECTORY_SEPARATOR;
+
         if (is_null($id)) {
-            return $filesystem->get_temp_directory($url) . DIRECTORY_SEPARATOR . 'debug.log';
+            $filename = 'debug-' . $token . '.log';
+            $legacy = 'debug.log';
+        } else {
+            $filename = 'debug-' . intval($id) . '-' . $token . '.log';
+            $legacy = 'debug-' . intval($id) . '.log';
         }
 
-        return $filesystem->get_temp_directory($url) . DIRECTORY_SEPARATOR . 'debug-' . $id . '.log';
+        if (!$url) {
+            self::maybe_rename_legacy_log($directory . DIRECTORY_SEPARATOR . $legacy, $directory . DIRECTORY_SEPARATOR . $filename);
+        }
+
+        return $directory . $separator . $filename;
+    }
+
+    /**
+     * @param int|null $id
+     * @return string
+     */
+    public static function get_log_token($id = null)
+    {
+        if (is_null($id)) {
+            $token = get_option('iwp_debug_log_token', '');
+            if (!is_string($token) || !preg_match('/^[a-f0-9]{32}$/', $token)) {
+                $token = bin2hex(random_bytes(16));
+                update_option('iwp_debug_log_token', $token, false);
+            }
+
+            return $token;
+        }
+
+        $token = get_post_meta(intval($id), '_iwp_debug_log_token', true);
+        if (!is_string($token) || !preg_match('/^[a-f0-9]{32}$/', $token)) {
+            $token = bin2hex(random_bytes(16));
+            update_post_meta(intval($id), '_iwp_debug_log_token', $token);
+        }
+
+        return $token;
+    }
+
+    /**
+     * @param string $legacy_path
+     * @param string $new_path
+     * @return void
+     */
+    private static function maybe_rename_legacy_log($legacy_path, $new_path)
+    {
+        if (!file_exists($new_path) && file_exists($legacy_path)) {
+            rename($legacy_path, $new_path);
+        }
     }
 
     static function formatBytes($bytes, $precision = 2)
